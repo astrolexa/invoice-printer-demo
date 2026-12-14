@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>最精簡整合範例</title>
+</head>
+<body>
+    <!--
+        在自己的頁面引用 SDK 的最精簡範例：連線 → 列印發票（含防止重複列印）。
+        本機測試：在專案根目錄執行 npx serve，開啟 http://localhost:3000/examples/minimal.html
+        請把 import 路徑改成 SDK 實際放置的位置。
+    -->
+    <button id="connectBtn">連接印表機（藍牙）</button>
+    <button id="printBtn" disabled>列印發票</button>
+    <p id="msg"></p>
+
+    <script type="module">
+        import { InvoicePrinter, detectPlatform, sampleInvoice } from '../src/index.js';
+
+        const $ = id => document.getElementById(id);
+        const show = text => $('msg').textContent = text;
+
+        if (!detectPlatform().hasBluetooth) show('此瀏覽器不支援藍牙，請用 Chrome / Edge；iOS 請用 Bluefy');
+
+        const printer = new InvoicePrinter({
+            profile: 'H22H-92A0',                // 機型，見 src/printer-profiles.js
+            printApi: {
+                baseUrl: '',                     // 列印紀錄 API（docs/API.md），留空 = 展示模式
+                getHeaders: () => ({})           // 例：({ Authorization: 'Bearer ' + token })
+            },
+            // 確認視窗請換成既有系統自己的 UI
+            confirmReprint: async () => confirm('這張發票已經列印過，要補印嗎？'),
+            confirmPrinted: async () => confirm('發票是否已正確印出？'),
+            onDisconnect: () => { $('printBtn').disabled = true; show('印表機已斷線'); }
+        });
+
+        // connect() 必須在使用者點擊時呼叫（瀏覽器規定）
+        $('connectBtn').onclick = async () => {
+            try {
+                const info = await printer.connect('ble');   // USB 用 'serial'
+                $('printBtn').disabled = false;
+                show(`已連線 ${info.deviceName}（機型 ${info.profile}）`);
+            } catch (e) {
+                if (e.name !== 'NotFoundError') show('連線失敗：' + e.message);   // NotFoundError = 使用者取消
+            }
+        };
+
+        $('printBtn').onclick = async () => {
+            // 正式使用時改成後端回傳的發票資料（格式見 docs/INTEGRATION.md 第 6 節）
+            // const invoice = await fetch('/api/invoices/AB12345678/print-data').then(r => r.json());
+            const invoice = sampleInvoice();
+            try {
+                const result = await printer.printInvoice(invoice);
+                show({
+                    confirmed: '列印完成',
+                    failed: '已記錄為沒有印出，可再按一次走補印流程',
+                    unknown: '傳送中斷，結果未知，請檢查紙本',
+                    cancelled: '已取消補印',
+                    rejected: '後端不允許列印'
+                }[result.status]);
+            } catch (e) {
+                show('列印失敗：' + e.message);
+            }
+        };
+    </script>
+</body>
+</html>
